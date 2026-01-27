@@ -1,0 +1,263 @@
+@page "/settings"
+@inject AuthService AuthService
+@inject TagService TagService
+
+<div class="page-container">
+    <header class="page-header-simple">
+        <h1>Settings</h1>
+        <p>Customize your experience</p>
+    </header>
+
+    @if (!string.IsNullOrEmpty(successMessage))
+    {
+        <div class="toast toast-success">@successMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="toast toast-error">@errorMessage</div>
+    }
+
+    <div class="settings-layout">
+        <!-- Appearance Section -->
+        <section class="settings-section">
+            <div class="settings-section-header">
+                <h2>Appearance</h2>
+                <p>Personalize how your journal looks</p>
+            </div>
+            
+            <div class="settings-card">
+                <div class="setting-row">
+                    <div class="setting-info">
+                        <span class="setting-label">Theme</span>
+                        <span class="setting-description">Choose between light and dark mode</span>
+                    </div>
+                    <div class="theme-toggle">
+                        <button class="toggle-btn @(!isDarkTheme ? "active" : "")" @onclick="() => SetTheme(false)">
+                            Light
+                        </button>
+                        <button class="toggle-btn @(isDarkTheme ? "active" : "")" @onclick="() => SetTheme(true)">
+                            Dark
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Security Section -->
+        <section class="settings-section">
+            <div class="settings-section-header">
+                <h2>Security</h2>
+                <p>Protect your journal with a PIN</p>
+            </div>
+            
+            <div class="settings-card">
+                <div class="setting-row">
+                    <div class="setting-info">
+                        <span class="setting-label">PIN Protection</span>
+                        <span class="setting-description">
+                            @(isPinEnabled ? "Your journal is protected" : "Add a PIN to secure your entries")
+                        </span>
+                    </div>
+                    <div class="setting-status @(isPinEnabled ? "status-active" : "status-inactive")">
+                        @(isPinEnabled ? "Enabled" : "Disabled")
+                    </div>
+                </div>
+                
+                @if (isPinEnabled)
+                {
+                    <div class="setting-form">
+                        <div class="form-row">
+                            <div class="form-field">
+                                <label>Current PIN</label>
+                                <input type="password" class="input-modern" maxlength="4" @bind="currentPin" placeholder="••••" />
+                            </div>
+                            <div class="form-field">
+                                <label>New PIN</label>
+                                <input type="password" class="input-modern" maxlength="4" @bind="newPin" placeholder="••••" />
+                            </div>
+                            <button class="btn-secondary-modern" @onclick="ChangePin">Update PIN</button>
+                        </div>
+                        <button class="btn-danger-modern" @onclick="RemovePin">Remove PIN</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="setting-form">
+                        <div class="form-row">
+                            <div class="form-field">
+                                <label>Set a 4-digit PIN</label>
+                                <input type="password" class="input-modern" maxlength="4" @bind="newPin" placeholder="Enter PIN" />
+                            </div>
+                            <button class="btn-primary-modern" @onclick="SetPin">Enable PIN</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <!-- Tags Section -->
+        <section class="settings-section">
+            <div class="settings-section-header">
+                <h2>Tags</h2>
+                <p>Manage your custom tags</p>
+            </div>
+            
+            <div class="settings-card">
+                @if (customTags.Any())
+                {
+                    <div class="tags-grid">
+                        @foreach (var tag in customTags)
+                        {
+                            <div class="tag-item-editable">
+                                <span>#@tag.Name</span>
+                                <button class="tag-delete" @onclick="() => DeleteTag(tag.Id)">×</button>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p class="empty-text">No custom tags yet</p>
+                }
+                
+                <div class="add-tag-form">
+                    <input type="text" class="input-modern" @bind="newTagName" placeholder="New tag name..." />
+                    <button class="btn-secondary-modern" @onclick="AddTag">Add Tag</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- About Section -->
+        <section class="settings-section">
+            <div class="settings-section-header">
+                <h2>About</h2>
+            </div>
+            
+            <div class="settings-card about-card">
+                <div class="about-info">
+                    <h3>MyJournal</h3>
+                    <span class="version-badge">v1.0.0</span>
+                </div>
+                <p>A minimal journaling app for tracking your thoughts, moods, and experiences.</p>
+                <div class="about-footer">
+                    <span>Built with .NET MAUI Blazor</span>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+@code {
+    private bool isDarkTheme = false;
+    private bool isPinEnabled = false;
+    private string currentPin = "";
+    private string newPin = "";
+    private string newTagName = "";
+    private List<Tag> customTags = new();
+    private string successMessage = "";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSettings();
+    }
+
+    private async Task LoadSettings()
+    {
+        isDarkTheme = await AuthService.IsDarkThemeAsync();
+        isPinEnabled = await AuthService.IsPinEnabledAsync();
+        customTags = await TagService.GetCustomTagsAsync();
+    }
+
+    private async Task SetTheme(bool dark)
+    {
+        isDarkTheme = dark;
+        await AuthService.SetThemeAsync(dark);
+        successMessage = $"Theme changed to {(dark ? "dark" : "light")} mode";
+        await ClearMessage();
+    }
+
+    private async Task SetPin()
+    {
+        errorMessage = "";
+        successMessage = "";
+
+        if (string.IsNullOrEmpty(newPin) || newPin.Length != 4 || !newPin.All(char.IsDigit))
+        {
+            errorMessage = "Please enter a valid 4-digit PIN";
+            await ClearMessage();
+            return;
+        }
+
+        await AuthService.SetPinAsync(newPin);
+        isPinEnabled = true;
+        newPin = "";
+        successMessage = "PIN enabled successfully";
+        await ClearMessage();
+    }
+
+    private async Task ChangePin()
+    {
+        errorMessage = "";
+        successMessage = "";
+
+        if (string.IsNullOrEmpty(currentPin) || !await AuthService.VerifyPinAsync(currentPin))
+        {
+            errorMessage = "Current PIN is incorrect";
+            await ClearMessage();
+            return;
+        }
+
+        if (string.IsNullOrEmpty(newPin) || newPin.Length != 4 || !newPin.All(char.IsDigit))
+        {
+            errorMessage = "Please enter a valid 4-digit new PIN";
+            await ClearMessage();
+            return;
+        }
+
+        await AuthService.SetPinAsync(newPin);
+        currentPin = "";
+        newPin = "";
+        successMessage = "PIN updated successfully";
+        await ClearMessage();
+    }
+
+    private async Task RemovePin()
+    {
+        await AuthService.RemovePinAsync();
+        isPinEnabled = false;
+        successMessage = "PIN protection removed";
+        await ClearMessage();
+    }
+
+    private async Task AddTag()
+    {
+        if (string.IsNullOrWhiteSpace(newTagName))
+        {
+            errorMessage = "Please enter a tag name";
+            await ClearMessage();
+            return;
+        }
+
+        await TagService.CreateTagAsync(newTagName.Trim());
+        customTags = await TagService.GetCustomTagsAsync();
+        newTagName = "";
+        successMessage = "Tag added";
+        await ClearMessage();
+    }
+
+    private async Task DeleteTag(int tagId)
+    {
+        await TagService.DeleteTagAsync(tagId);
+        customTags = await TagService.GetCustomTagsAsync();
+    }
+
+    private async Task ClearMessage()
+    {
+        await Task.Delay(3000);
+        successMessage = "";
+        errorMessage = "";
+        StateHasChanged();
+    }
+}

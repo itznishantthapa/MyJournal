@@ -1,0 +1,93 @@
+@inject AuthService AuthService
+
+<div class="pin-screen">
+    <div class="pin-container">
+        <div class="pin-logo">
+            <div class="logo-circle">J</div>
+        </div>
+        <h1>Welcome Back</h1>
+        <p class="pin-subtitle">Enter your PIN to unlock your journal</p>
+        
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="pin-error">@errorMessage</div>
+        }
+
+        <div class="pin-dots">
+            @for (int i = 0; i < 4; i++)
+            {
+                <div class="pin-dot @(pin.Length > i ? "filled" : "")"></div>
+            }
+        </div>
+
+        <div class="pin-keypad">
+            @for (int i = 1; i <= 9; i++)
+            {
+                var num = i;
+                <button class="pin-key" @onclick="() => AddDigit(num.ToString())">@num</button>
+            }
+            <button class="pin-key pin-key-action" @onclick="ClearPin">Clear</button>
+            <button class="pin-key" @onclick="() => AddDigit('0'.ToString())">0</button>
+            <button class="pin-key pin-key-action" @onclick="RemoveDigit">Del</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter]
+    public EventCallback OnAuthenticated { get; set; }
+
+    private string pin = "";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // If no PIN is set, auto-authenticate
+        if (!await AuthService.IsPinEnabledAsync())
+        {
+            await OnAuthenticated.InvokeAsync();
+        }
+    }
+
+    private async Task AddDigit(string digit)
+    {
+        if (pin.Length >= 4) return;
+        
+        pin += digit;
+        errorMessage = "";
+
+        if (pin.Length == 4)
+        {
+            await VerifyPin();
+        }
+    }
+
+    private void RemoveDigit()
+    {
+        if (pin.Length > 0)
+        {
+            pin = pin.Substring(0, pin.Length - 1);
+        }
+        errorMessage = "";
+    }
+
+    private void ClearPin()
+    {
+        pin = "";
+        errorMessage = "";
+    }
+
+    private async Task VerifyPin()
+    {
+        var isValid = await AuthService.VerifyPinAsync(pin);
+        if (isValid)
+        {
+            await OnAuthenticated.InvokeAsync();
+        }
+        else
+        {
+            errorMessage = "Incorrect PIN. Please try again.";
+            pin = "";
+        }
+    }
+}

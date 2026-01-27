@@ -1,0 +1,191 @@
+﻿@page "/"
+@inject JournalService JournalService
+@inject AnalyticsService AnalyticsService
+@inject NavigationManager NavigationManager
+
+<div class="page-container">
+    <header class="page-header-modern">
+        <div class="header-content">
+            <h1>Good @GetGreeting(), Writer</h1>
+            <p class="header-date">@DateTime.Today.ToString("dddd, MMMM d, yyyy")</p>
+        </div>
+        <button class="btn-primary-modern" @onclick="CreateNewEntry">
+            <span class="btn-icon">+</span>
+            New Entry
+        </button>
+    </header>
+
+    @if (isLoading)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+        </div>
+    }
+    else
+    {
+        <!-- Stats Overview -->
+        <section class="stats-section">
+            <div class="stat-card-modern">
+                <span class="stat-number">@streakInfo.CurrentStreak</span>
+                <span class="stat-title">Day Streak</span>
+            </div>
+            <div class="stat-card-modern">
+                <span class="stat-number">@streakInfo.TotalEntries</span>
+                <span class="stat-title">Total Entries</span>
+            </div>
+            <div class="stat-card-modern">
+                <span class="stat-number">@streakInfo.LongestStreak</span>
+                <span class="stat-title">Best Streak</span>
+            </div>
+            <div class="stat-card-modern highlight">
+                <span class="stat-number">@(30 - streakInfo.MissedDaysLast30)</span>
+                <span class="stat-title">Days Active (30d)</span>
+            </div>
+        </section>
+
+        <!-- Today's Entry -->
+        <section class="content-section">
+            <div class="section-header">
+                <h2>Today</h2>
+            </div>
+            
+            @if (todayEntry != null)
+            {
+                <div class="entry-card-featured" @onclick="() => ViewEntry(todayEntry.Id)">
+                    <div class="entry-card-content">
+                        <div class="entry-mood-large">@todayEntry.PrimaryMood?.Emoji</div>
+                        <div class="entry-details">
+                            <h3>@todayEntry.Title</h3>
+                            <p>@GetPreview(todayEntry.Content)</p>
+                            <div class="entry-meta">
+                                @foreach (var tag in todayEntry.Tags.Take(3))
+                                {
+                                    <span class="tag-pill">#@tag.Tag?.Name</span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                    <span class="entry-arrow">→</span>
+                </div>
+            }
+            else
+            {
+                <div class="empty-card">
+                    <div class="empty-content">
+                        <span class="empty-icon">✎</span>
+                        <h3>No entry yet today</h3>
+                        <p>Take a moment to reflect on your day</p>
+                        <button class="btn-primary-modern" @onclick="CreateNewEntry">Start Writing</button>
+                    </div>
+                </div>
+            }
+        </section>
+
+        <!-- Recent Entries -->
+        @if (recentEntries.Any())
+        {
+            <section class="content-section">
+                <div class="section-header">
+                    <h2>Recent</h2>
+                    <a href="/entries" class="section-link">View All →</a>
+                </div>
+                
+                <div class="entries-grid">
+                    @foreach (var entry in recentEntries)
+                    {
+                        <div class="entry-card-compact" @onclick="() => ViewEntry(entry.Id)">
+                            <div class="entry-card-top">
+                                <span class="entry-date-small">@entry.EntryDate.ToString("MMM d")</span>
+                                <span class="entry-mood-small">@entry.PrimaryMood?.Emoji</span>
+                            </div>
+                            <h4>@entry.Title</h4>
+                            <p>@GetPreview(entry.Content, 80)</p>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        <!-- Mood Overview -->
+        @if (moodDistribution.Any())
+        {
+            <section class="content-section">
+                <div class="section-header">
+                    <h2>Mood Trend</h2>
+                    <span class="section-subtitle">Last 30 days</span>
+                </div>
+                
+                <div class="mood-overview">
+                    @foreach (var mood in moodDistribution.OrderByDescending(m => m.Value).Take(5))
+                    {
+                        var percentage = totalMoods > 0 ? (mood.Value * 100 / totalMoods) : 0;
+                        <div class="mood-bar-item">
+                            <div class="mood-bar-header">
+                                <span class="mood-name">@mood.Key</span>
+                                <span class="mood-count">@mood.Value</span>
+                            </div>
+                            <div class="mood-bar-track">
+                                <div class="mood-bar-fill" style="width: @percentage%"></div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    private bool isLoading = true;
+    private StreakInfo streakInfo = new();
+    private JournalEntry? todayEntry;
+    private List<JournalEntry> recentEntries = new();
+    private Dictionary<string, int> moodDistribution = new();
+    private int totalMoods = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDashboardData();
+    }
+
+    private async Task LoadDashboardData()
+    {
+        isLoading = true;
+        
+        streakInfo = await AnalyticsService.GetStreakInfoAsync();
+        todayEntry = await JournalService.GetEntryByDateAsync(DateOnly.FromDateTime(DateTime.Today));
+        
+        var result = await JournalService.GetPaginatedEntriesAsync(1, 5);
+        recentEntries = result.Entries.Where(e => e.EntryDate != DateOnly.FromDateTime(DateTime.Today)).Take(3).ToList();
+        
+        moodDistribution = await AnalyticsService.GetMoodDistributionAsync(30);
+        totalMoods = moodDistribution.Values.Sum();
+        
+        isLoading = false;
+    }
+
+    private string GetGreeting()
+    {
+        var hour = DateTime.Now.Hour;
+        if (hour < 12) return "Morning";
+        if (hour < 17) return "Afternoon";
+        return "Evening";
+    }
+
+    private string GetPreview(string content, int length = 120)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        var stripped = System.Text.RegularExpressions.Regex.Replace(content, @"[#*_\[\]`]", "");
+        return stripped.Length > length ? stripped.Substring(0, length) + "..." : stripped;
+    }
+
+    private void ViewEntry(int id)
+    {
+        NavigationManager.NavigateTo($"/entry/{id}");
+    }
+
+    private void CreateNewEntry()
+    {
+        NavigationManager.NavigateTo("/new");
+    }
+}

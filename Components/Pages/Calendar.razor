@@ -1,0 +1,186 @@
+@page "/calendar"
+@inject JournalService JournalService
+@inject NavigationManager NavigationManager
+
+<div class="page-container">
+    <header class="page-header-modern">
+        <h1>Calendar</h1>
+        <p class="page-subtitle">Navigate your journal entries by date</p>
+    </header>
+
+    <div class="calendar-layout">
+        <div class="calendar-main">
+            <!-- Calendar Navigation -->
+            <div class="calendar-nav">
+                <button class="btn-icon-nav" @onclick="PreviousMonth">←</button>
+                <h2 class="calendar-month-title">@currentDate.ToString("MMMM yyyy")</h2>
+                <button class="btn-icon-nav" @onclick="NextMonth">→</button>
+            </div>
+
+            <!-- Calendar Grid -->
+            <div class="calendar-grid-modern">
+                @foreach (var day in daysOfWeek)
+                {
+                    <div class="calendar-weekday">@day</div>
+                }
+
+                @foreach (var day in calendarDays)
+                {
+                    <div class="calendar-cell @GetDayClass(day)" 
+                         @onclick="() => SelectDate(day)">
+                        <span class="cell-day">@day.Day</span>
+                        @if (HasEntry(day))
+                        {
+                            <span class="cell-dot"></span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Selected Date Panel -->
+        <aside class="calendar-sidebar">
+            @if (selectedEntry != null)
+            {
+                <div class="selected-date-header">
+                    <span class="selected-date-label">@selectedDate?.ToString("dddd")</span>
+                    <span class="selected-date-value">@selectedDate?.ToString("MMMM d, yyyy")</span>
+                </div>
+                
+                <div class="entry-preview-card" @onclick="() => ViewEntry(selectedEntry.Id)">
+                    <div class="preview-top">
+                        <span class="preview-mood">@selectedEntry.PrimaryMood?.Emoji</span>
+                    </div>
+                    <h3 class="preview-title">@selectedEntry.Title</h3>
+                    <p class="preview-content">@GetPreview(selectedEntry.Content)</p>
+                    @if (selectedEntry.Tags?.Any() == true)
+                    {
+                        <div class="preview-tags">
+                            @foreach (var tag in selectedEntry.Tags.Take(3))
+                            {
+                                <span class="tag-pill-sm">#@tag.Tag?.Name</span>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="preview-actions">
+                    <button class="btn-primary-modern" @onclick="() => ViewEntry(selectedEntry.Id)">View Entry</button>
+                    <button class="btn-secondary-modern" @onclick="() => EditEntry(selectedEntry.Id)">Edit</button>
+                </div>
+            }
+            else if (selectedDate.HasValue)
+            {
+                <div class="selected-date-header">
+                    <span class="selected-date-label">@selectedDate?.ToString("dddd")</span>
+                    <span class="selected-date-value">@selectedDate?.ToString("MMMM d, yyyy")</span>
+                </div>
+
+                <div class="empty-date-state">
+                    <p>No entry for this date</p>
+                    @if (selectedDate.Value == DateOnly.FromDateTime(DateTime.Today))
+                    {
+                        <button class="btn-primary-modern" @onclick="CreateEntryForDate">Write Today's Entry</button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="empty-date-state">
+                    <p>Select a date to see entry details</p>
+                </div>
+            }
+        </aside>
+    </div>
+</div>
+
+@code {
+    private DateTime currentDate = DateTime.Today;
+    private List<DateOnly> entryDates = new();
+    private List<DateOnly> calendarDays = new();
+    private DateOnly? selectedDate;
+    private JournalEntry? selectedEntry;
+
+    private string[] daysOfWeek = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadEntryDates();
+        GenerateCalendarDays();
+    }
+
+    private async Task LoadEntryDates()
+    {
+        entryDates = await JournalService.GetEntryDatesAsync();
+    }
+
+    private void GenerateCalendarDays()
+    {
+        calendarDays.Clear();
+        
+        var firstDay = new DateTime(currentDate.Year, currentDate.Month, 1);
+        var lastDay = firstDay.AddMonths(1).AddDays(-1);
+        
+        var startDayOfWeek = (int)firstDay.DayOfWeek;
+        for (int i = startDayOfWeek - 1; i >= 0; i--)
+        {
+            calendarDays.Add(DateOnly.FromDateTime(firstDay.AddDays(-i - 1)));
+        }
+        
+        for (int day = 1; day <= lastDay.Day; day++)
+        {
+            calendarDays.Add(new DateOnly(currentDate.Year, currentDate.Month, day));
+        }
+        
+        var remaining = 42 - calendarDays.Count;
+        for (int i = 1; i <= remaining; i++)
+        {
+            calendarDays.Add(DateOnly.FromDateTime(lastDay.AddDays(i)));
+        }
+    }
+
+    private void PreviousMonth()
+    {
+        currentDate = currentDate.AddMonths(-1);
+        GenerateCalendarDays();
+        selectedEntry = null;
+        selectedDate = null;
+    }
+
+    private void NextMonth()
+    {
+        currentDate = currentDate.AddMonths(1);
+        GenerateCalendarDays();
+        selectedEntry = null;
+        selectedDate = null;
+    }
+
+    private async Task SelectDate(DateOnly date)
+    {
+        selectedDate = date;
+        selectedEntry = await JournalService.GetEntryByDateAsync(date);
+    }
+
+    private bool HasEntry(DateOnly date) => entryDates.Contains(date);
+
+    private string GetDayClass(DateOnly date)
+    {
+        var classes = new List<string>();
+        if (date.Month != currentDate.Month) classes.Add("other-month");
+        if (date == DateOnly.FromDateTime(DateTime.Today)) classes.Add("today");
+        if (HasEntry(date)) classes.Add("has-entry");
+        if (selectedDate.HasValue && date == selectedDate.Value) classes.Add("selected");
+        return string.Join(" ", classes);
+    }
+
+    private void ViewEntry(int id) => NavigationManager.NavigateTo($"/entry/{id}");
+    private void EditEntry(int id) => NavigationManager.NavigateTo($"/edit/{id}");
+    private void CreateEntryForDate() => NavigationManager.NavigateTo("/new");
+
+    private string GetPreview(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        var stripped = System.Text.RegularExpressions.Regex.Replace(content, @"[#*_\[\]`]", "");
+        return stripped.Length > 120 ? stripped.Substring(0, 120) + "..." : stripped;
+    }
+}

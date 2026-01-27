@@ -1,0 +1,420 @@
+@page "/new"
+@page "/entry/{Id:int}"
+@page "/edit/{Id:int}"
+@inject JournalService JournalService
+@inject MoodService MoodService
+@inject TagService TagService
+@inject CategoryService CategoryService
+@inject ExportService ExportService
+@inject NavigationManager NavigationManager
+
+<div class="page-container">
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="toast toast-error">@errorMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(successMessage))
+    {
+        <div class="toast toast-success">@successMessage</div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+        </div>
+    }
+    else if (entryExistsForToday)
+    {
+        <div class="entry-exists-message">
+            <div class="message-icon">📝</div>
+            <h2>Journal Entry Already Exists for Today</h2>
+            <p>You've already created a journal entry for today. You can edit or delete the existing entry instead.</p>
+            <div class="message-actions">
+                <button class="btn-primary-modern" @onclick="GoToEntries">View All Entries</button>
+            </div>
+        </div>
+    }
+    else if (isViewMode && entry != null)
+    {
+        <!-- View Mode -->
+        <header class="entry-view-header">
+            <button class="btn-back" @onclick="GoBack">← Back</button>
+            <div class="entry-actions">
+                <button class="btn-icon-modern" @onclick="EditEntry" title="Edit">✎</button>
+                <button class="btn-icon-modern danger" @onclick="DeleteEntry" title="Delete">×</button>
+            </div>
+        </header>
+
+        <article class="entry-view">
+            <div class="entry-view-top">
+                <time class="entry-view-date">@entry.EntryDate.ToString("dddd, MMMM d, yyyy")</time>
+                <span class="entry-view-mood">@entry.PrimaryMood?.Emoji</span>
+            </div>
+            
+            <h1 class="entry-view-title">@entry.Title</h1>
+            
+            <div class="entry-view-meta">
+                <span class="meta-item">@entry.PrimaryMood?.Name</span>
+                @if (entry.SecondaryMoods?.Any() == true)
+                {
+                    @foreach (var sm in entry.SecondaryMoods)
+                    {
+                        <span class="meta-item">@sm.Mood?.Emoji @sm.Mood?.Name</span>
+                    }
+                }
+            </div>
+
+            @if (entry.Tags?.Any() == true)
+            {
+                <div class="entry-view-tags">
+                    @foreach (var tag in entry.Tags)
+                    {
+                        <span class="tag-pill">#@tag.Tag?.Name</span>
+                    }
+                </div>
+            }
+
+            <div class="entry-view-content">
+                @((MarkupString)ExportService.ConvertMarkdownToHtml(entry.Content))
+            </div>
+
+            <footer class="entry-view-footer">
+                <span>@entry.WordCount words</span>
+                <span>Created @entry.CreatedAt.ToString("MMM d, yyyy")</span>
+            </footer>
+        </article>
+    }
+    else
+    {
+        <!-- Create/Edit Mode -->
+        <header class="editor-header">
+            <button class="btn-back" @onclick="GoBack">← Cancel</button>
+            <h1>@(isEditMode ? "Edit Entry" : "New Entry")</h1>
+            <button class="btn-primary-modern" @onclick="SaveEntry" disabled="@isSaving">
+                @(isSaving ? "Saving..." : "Save")
+            </button>
+        </header>
+
+        <div class="editor-layout">
+            <div class="editor-main">
+                <!-- Title -->
+                <input type="text" class="editor-title-input" @bind="entry.Title" 
+                       placeholder="Entry title..." />
+
+                <!-- Content -->
+                <div class="editor-content-area">
+                    <div class="editor-toolbar">
+                        <button class="toolbar-btn" @onclick='() => InsertMarkdown("**", "**")' title="Bold">B</button>
+                        <button class="toolbar-btn italic" @onclick='() => InsertMarkdown("*", "*")' title="Italic">I</button>
+                        <span class="toolbar-divider"></span>
+                        <button class="toolbar-btn" @onclick='() => InsertMarkdown("# ", "")' title="Heading">H1</button>
+                        <button class="toolbar-btn" @onclick='() => InsertMarkdown("## ", "")' title="Subheading">H2</button>
+                        <span class="toolbar-divider"></span>
+                        <button class="toolbar-btn" @onclick='() => InsertMarkdown("- ", "")' title="List">•</button>
+                        <button class="toolbar-btn" @onclick='() => InsertMarkdown("[", "](url)")' title="Link">🔗</button>
+                        <div class="toolbar-spacer"></div>
+                        <button class="toolbar-btn preview-toggle @(showPreview ? "active" : "")" @onclick="TogglePreview">
+                            @(showPreview ? "Edit" : "Preview")
+                        </button>
+                    </div>
+                    
+                    @if (showPreview)
+                    {
+                        <div class="editor-preview">
+                            @((MarkupString)ExportService.ConvertMarkdownToHtml(entry.Content ?? ""))
+                        </div>
+                    }
+                    else
+                    {
+                        <textarea class="editor-textarea" @bind="entry.Content" 
+                                  placeholder="Write your thoughts..."></textarea>
+                    }
+                </div>
+            </div>
+
+            <aside class="editor-sidebar">
+                <!-- Date -->
+                <div class="sidebar-section">
+                    <label class="sidebar-label">Date</label>
+                    <input type="date" class="input-modern" @bind="entryDate" />
+                </div>
+
+                <!-- Primary Mood -->
+                <div class="sidebar-section">
+                    <label class="sidebar-label">How are you feeling?</label>
+                    <div class="mood-grid">
+                        @foreach (var mood in allMoods)
+                        {
+                            <button type="button" 
+                                    class="mood-chip @(entry.PrimaryMoodId == mood.Id ? "selected" : "")"
+                                    @onclick="() => SelectPrimaryMood(mood.Id)"
+                                    title="@mood.Name">
+                                @mood.Emoji
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <!-- Secondary Moods -->
+                <div class="sidebar-section">
+                    <label class="sidebar-label">Also feeling? <span class="label-hint">(max 2)</span></label>
+                    <div class="mood-grid small">
+                        @foreach (var mood in allMoods.Where(m => m.Id != entry.PrimaryMoodId))
+                        {
+                            <button type="button"
+                                    class="mood-chip small @(selectedSecondaryMoods.Contains(mood.Id) ? "selected" : "")"
+                                    @onclick="() => ToggleSecondaryMood(mood.Id)"
+                                    disabled="@(selectedSecondaryMoods.Count >= 2 && !selectedSecondaryMoods.Contains(mood.Id))"
+                                    title="@mood.Name">
+                                @mood.Emoji
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <!-- Tags -->
+                <div class="sidebar-section">
+                    <label class="sidebar-label">Tags</label>
+                    <div class="tags-wrap">
+                        @foreach (var tag in allTags)
+                        {
+                            <button type="button"
+                                    class="tag-chip @(selectedTags.Contains(tag.Id) ? "selected" : "")"
+                                    @onclick="() => ToggleTag(tag.Id)">
+                                #@tag.Name
+                            </button>
+                        }
+                    </div>
+                    <div class="add-tag-inline">
+                        <input type="text" class="input-small" @bind="newTagName" placeholder="New tag..." />
+                        <button class="btn-small" @onclick="AddCustomTag">+</button>
+                    </div>
+                </div>
+
+                <!-- Category -->
+                <div class="sidebar-section">
+                    <label class="sidebar-label">Category</label>
+                    <select class="select-modern" @bind="entry.CategoryId">
+                        <option value="">None</option>
+                        @foreach (var cat in categories)
+                        {
+                            <option value="@cat.Id">@cat.Name</option>
+                        }
+                    </select>
+                </div>
+            </aside>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    private JournalEntry entry = new() { EntryDate = DateOnly.FromDateTime(DateTime.Today) };
+    private DateTime entryDate = DateTime.Today;
+    
+    private List<Mood> allMoods = new();
+    private Dictionary<MoodCategory, List<Mood>> moodsByCategory = new();
+    private List<Tag> allTags = new();
+    private List<Category> categories = new();
+    
+    private List<int> selectedSecondaryMoods = new();
+    private List<int> selectedTags = new();
+    private string newTagName = "";
+    
+    private bool isLoading = true;
+    private bool isSaving = false;
+    private bool showPreview = false;
+    private bool entryExistsForToday = false;
+    private int? todayEntryId = null;
+    private string errorMessage = "";
+    private string successMessage = "";
+    
+    private bool isEditMode => NavigationManager.Uri.Contains("/edit/");
+    private bool isViewMode => NavigationManager.Uri.Contains("/entry/") && !isEditMode;
+
+    protected override async Task OnInitializedAsync()
+    {
+        allMoods = await MoodService.GetAllMoodsAsync();
+        moodsByCategory = await MoodService.GetMoodsGroupedByCategoryAsync();
+        allTags = await TagService.GetAllTagsAsync();
+        categories = await CategoryService.GetAllCategoriesAsync();
+
+        if (Id.HasValue)
+        {
+            var existingEntry = await JournalService.GetEntryByIdAsync(Id.Value);
+            if (existingEntry != null)
+            {
+                entry = existingEntry;
+                entryDate = entry.EntryDate.ToDateTime(TimeOnly.MinValue);
+                selectedSecondaryMoods = entry.SecondaryMoods?.Select(sm => sm.MoodId).ToList() ?? new();
+                selectedTags = entry.Tags?.Select(t => t.TagId).ToList() ?? new();
+            }
+            else
+            {
+                errorMessage = "Entry not found.";
+            }
+        }
+        else
+        {
+            // Check if entry already exists for today
+            var todayEntry = await JournalService.GetEntryByDateAsync(DateOnly.FromDateTime(DateTime.Today));
+            if (todayEntry != null)
+            {
+                // Show message instead of redirecting
+                entryExistsForToday = true;
+                todayEntryId = todayEntry.Id;
+                isLoading = false;
+                return;
+            }
+            // Set default mood
+            entry.PrimaryMoodId = allMoods.FirstOrDefault()?.Id ?? 1;
+        }
+
+        isLoading = false;
+    }
+
+    private void EditTodayEntry()
+    {
+        if (todayEntryId.HasValue)
+        {
+            NavigationManager.NavigateTo($"/edit/{todayEntryId.Value}");
+        }
+    }
+
+    private void GoToEntries()
+    {
+        NavigationManager.NavigateTo("/entries");
+    }
+
+    private void SelectPrimaryMood(int moodId)
+    {
+        entry.PrimaryMoodId = moodId;
+        // Remove from secondary if selected there
+        selectedSecondaryMoods.Remove(moodId);
+    }
+
+    private void ToggleSecondaryMood(int moodId)
+    {
+        if (selectedSecondaryMoods.Contains(moodId))
+        {
+            selectedSecondaryMoods.Remove(moodId);
+        }
+        else if (selectedSecondaryMoods.Count < 2)
+        {
+            selectedSecondaryMoods.Add(moodId);
+        }
+    }
+
+    private void ToggleTag(int tagId)
+    {
+        if (selectedTags.Contains(tagId))
+        {
+            selectedTags.Remove(tagId);
+        }
+        else
+        {
+            selectedTags.Add(tagId);
+        }
+    }
+
+    private async Task AddCustomTag()
+    {
+        if (string.IsNullOrWhiteSpace(newTagName)) return;
+        
+        var tag = await TagService.CreateTagAsync(newTagName.Trim());
+        if (!allTags.Any(t => t.Id == tag.Id))
+        {
+            allTags.Add(tag);
+        }
+        if (!selectedTags.Contains(tag.Id))
+        {
+            selectedTags.Add(tag.Id);
+        }
+        newTagName = "";
+    }
+
+    private void InsertMarkdown(string before, string after)
+    {
+        entry.Content = (entry.Content ?? "") + before + "text" + after;
+    }
+
+    private void TogglePreview()
+    {
+        showPreview = !showPreview;
+    }
+
+    private async Task SaveEntry()
+    {
+        errorMessage = "";
+        successMessage = "";
+
+        if (entry.PrimaryMoodId == 0)
+        {
+            errorMessage = "Please select a primary mood.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(entry.Title))
+        {
+            errorMessage = "Please enter a title.";
+            return;
+        }
+
+        isSaving = true;
+
+        try
+        {
+            entry.EntryDate = DateOnly.FromDateTime(entryDate);
+
+            if (isEditMode && Id.HasValue)
+            {
+                await JournalService.UpdateEntryAsync(Id.Value, entry, selectedSecondaryMoods, selectedTags);
+                successMessage = "Entry updated successfully!";
+                await Task.Delay(1000);
+                NavigationManager.NavigateTo($"/entry/{Id.Value}");
+            }
+            else
+            {
+                var newEntry = await JournalService.CreateEntryAsync(entry, selectedSecondaryMoods, selectedTags);
+                successMessage = "Entry saved successfully!";
+                await Task.Delay(1000);
+                NavigationManager.NavigateTo($"/entry/{newEntry.Id}");
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            errorMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "An error occurred while saving: " + ex.Message;
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void EditEntry()
+    {
+        NavigationManager.NavigateTo($"/edit/{Id}");
+    }
+
+    private async Task DeleteEntry()
+    {
+        if (Id.HasValue)
+        {
+            await JournalService.DeleteEntryAsync(Id.Value);
+            NavigationManager.NavigateTo("/entries");
+        }
+    }
+
+    private void GoBack()
+    {
+        NavigationManager.NavigateTo(Id.HasValue ? "/entries" : "/");
+    }
+}

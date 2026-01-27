@@ -1,0 +1,185 @@
+@page "/export"
+@inject JournalService JournalService
+@inject ExportService ExportService
+
+<div class="page-container">
+    <header class="page-header-modern">
+        <h1>Export</h1>
+        <p class="page-subtitle">Download your journal entries as PDF</p>
+    </header>
+
+    @if (!string.IsNullOrEmpty(successMessage))
+    {
+        <div class="toast toast-success">@successMessage</div>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="toast toast-error">@errorMessage</div>
+    }
+
+    <div class="export-layout">
+        <!-- Export Options Panel -->
+        <div class="export-options">
+            <section class="export-section">
+                <h2 class="section-title">Date Range</h2>
+                <div class="date-range-inputs">
+                    <div class="date-input-group">
+                        <label class="input-label">From</label>
+                        <input type="date" class="input-modern" @bind="startDate" @bind:after="LoadPreview" />
+                    </div>
+                    <div class="date-input-group">
+                        <label class="input-label">To</label>
+                        <input type="date" class="input-modern" @bind="endDate" @bind:after="LoadPreview" />
+                    </div>
+                </div>
+            </section>
+
+            <section class="export-section">
+                <h2 class="section-title">Quick Select</h2>
+                <div class="quick-select-grid">
+                    <button class="quick-btn" @onclick="() => SetRange(7)">Last 7 Days</button>
+                    <button class="quick-btn" @onclick="() => SetRange(30)">Last 30 Days</button>
+                    <button class="quick-btn" @onclick="() => SetRange(90)">Last 3 Months</button>
+                    <button class="quick-btn" @onclick="SetAllTime">All Time</button>
+                </div>
+            </section>
+
+            <section class="export-summary">
+                <div class="summary-row">
+                    <span class="summary-label">Entries</span>
+                    <span class="summary-value">@entriesInRange</span>
+                </div>
+                <div class="summary-row">
+                    <span class="summary-label">Period</span>
+                    <span class="summary-value">@startDate.ToString("MMM d") – @endDate.ToString("MMM d, yyyy")</span>
+                </div>
+            </section>
+
+            <button class="btn-export" @onclick="ExportToPdf" disabled="@(isExporting || entriesInRange == 0)">
+                @(isExporting ? "Exporting..." : "Export to PDF")
+            </button>
+        </div>
+
+        <!-- Preview Panel -->
+        <div class="export-preview">
+            <h2 class="section-title">Preview</h2>
+            
+            @if (previewEntries.Any())
+            {
+                <div class="preview-list">
+                    @foreach (var entry in previewEntries)
+                    {
+                        <div class="preview-entry-item">
+                            <div class="preview-entry-header">
+                                <span class="preview-entry-date">@entry.EntryDate.ToString("MMM d")</span>
+                                <span class="preview-entry-mood">@entry.PrimaryMood?.Emoji</span>
+                            </div>
+                            <h4 class="preview-entry-title">@entry.Title</h4>
+                            <p class="preview-entry-content">@GetPreview(entry.Content)</p>
+                        </div>
+                    }
+                </div>
+                @if (entriesInRange > 5)
+                {
+                    <div class="preview-more">
+                        +@(entriesInRange - 5) more entries
+                    </div>
+                }
+            }
+            else
+            {
+                <div class="empty-state-minimal">
+                    No entries in selected range
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private DateTime startDate = DateTime.Today.AddDays(-30);
+    private DateTime endDate = DateTime.Today;
+    private int entriesInRange = 0;
+    private List<JournalEntry> previewEntries = new();
+    private bool isExporting = false;
+    private string successMessage = "";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPreview();
+    }
+
+    private async Task LoadPreview()
+    {
+        var start = DateOnly.FromDateTime(startDate);
+        var end = DateOnly.FromDateTime(endDate);
+        
+        var entries = await JournalService.GetEntriesByDateRangeAsync(start, end);
+        entriesInRange = entries.Count;
+        previewEntries = entries.Take(5).ToList();
+    }
+
+    private async Task SetRange(int days)
+    {
+        endDate = DateTime.Today;
+        startDate = DateTime.Today.AddDays(-days);
+        await LoadPreview();
+    }
+
+    private async Task SetAllTime()
+    {
+        var allEntries = await JournalService.GetAllEntriesAsync();
+        if (allEntries.Any())
+        {
+            startDate = allEntries.Min(e => e.EntryDate.ToDateTime(TimeOnly.MinValue));
+            endDate = DateTime.Today;
+        }
+        await LoadPreview();
+    }
+
+    private async Task ExportToPdf()
+    {
+        if (entriesInRange == 0)
+        {
+            errorMessage = "No entries to export in the selected date range.";
+            return;
+        }
+
+        isExporting = true;
+        errorMessage = "";
+        successMessage = "";
+
+        try
+        {
+            var start = DateOnly.FromDateTime(startDate);
+            var end = DateOnly.FromDateTime(endDate);
+            
+            var pdfBytes = await ExportService.ExportToPdfAsync(start, end);
+
+            var fileName = $"MyJournal_Export_{start:yyyyMMdd}_to_{end:yyyyMMdd}.pdf";
+            var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var filePath = Path.Combine(documentsPath, fileName);
+            
+            await File.WriteAllBytesAsync(filePath, pdfBytes);
+            
+            successMessage = $"PDF saved to: {filePath}";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            isExporting = false;
+        }
+    }
+
+    private string GetPreview(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        var stripped = System.Text.RegularExpressions.Regex.Replace(content, @"[#*_\[\]`]", "");
+        return stripped.Length > 80 ? stripped.Substring(0, 80) + "..." : stripped;
+    }
+}

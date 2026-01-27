@@ -1,0 +1,110 @@
+﻿@inherits LayoutComponentBase
+@inject AuthService AuthService
+@inject NavigationManager NavigationManager
+
+<div class="@(isDarkTheme ? "dark-theme" : "")">
+    @if (!isAuthenticated)
+    {
+        <PinScreen OnAuthenticated="HandleAuthenticated" />
+    }
+    else
+    {
+        <div class="app-layout">
+            <aside class="sidebar">
+                <div class="sidebar-brand">
+                    <span class="brand-text">MyJournal</span>
+                </div>
+                
+                <nav class="sidebar-nav">
+                    <div class="nav-section">
+                        <span class="nav-section-title">Menu</span>
+                        <a href="/" class="nav-link @GetActiveClass("/")">
+                            <span class="nav-icon">◉</span>
+                            <span>Dashboard</span>
+                        </a>
+                        <a href="/new" class="nav-link @GetActiveClass("/new")">
+                            <span class="nav-icon">+</span>
+                            <span>New Entry</span>
+                        </a>
+                        <a href="/entries" class="nav-link @GetActiveClass("/entries")">
+                            <span class="nav-icon">≡</span>
+                            <span>All Entries</span>
+                        </a>
+                        <a href="/calendar" class="nav-link @GetActiveClass("/calendar")">
+                            <span class="nav-icon">▦</span>
+                            <span>Calendar</span>
+                        </a>
+                    </div>
+                    
+                    <div class="nav-section">
+                        <span class="nav-section-title">Insights</span>
+                        <a href="/analytics" class="nav-link @GetActiveClass("/analytics")">
+                            <span class="nav-icon">◔</span>
+                            <span>Analytics</span>
+                        </a>
+                        <a href="/export" class="nav-link @GetActiveClass("/export")">
+                            <span class="nav-icon">↗</span>
+                            <span>Export</span>
+                        </a>
+                    </div>
+                </nav>
+                
+                <div class="sidebar-footer">
+                    <a href="/settings" class="nav-link settings-link @GetActiveClass("/settings")">
+                        <span class="nav-icon">⚙</span>
+                        <span>Settings</span>
+                    </a>
+                </div>
+            </aside>
+            
+            <main class="main-content">
+                <div class="content-wrapper">
+                    @Body
+                </div>
+            </main>
+        </div>
+    }
+</div>
+
+@code {
+    private bool isAuthenticated = false;
+    private bool isDarkTheme = false;
+    private string currentUri = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        isDarkTheme = await AuthService.IsDarkThemeAsync();
+        isAuthenticated = await AuthService.TryAutoLoginAsync();
+        currentUri = NavigationManager.Uri;
+        NavigationManager.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        currentUri = e.Location;
+        StateHasChanged();
+    }
+
+    private void HandleAuthenticated()
+    {
+        isAuthenticated = true;
+        StateHasChanged();
+    }
+
+    private string GetActiveClass(string href)
+    {
+        var uri = new Uri(currentUri);
+        var path = uri.AbsolutePath;
+        
+        if (href == "/" && path == "/")
+            return "active";
+        if (href != "/" && path.StartsWith(href))
+            return "active";
+        return "";
+    }
+
+    public void Dispose()
+    {
+        NavigationManager.LocationChanged -= OnLocationChanged;
+    }
+}

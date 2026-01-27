@@ -1,0 +1,244 @@
+@page "/entries"
+@inject JournalService JournalService
+@inject MoodService MoodService
+@inject TagService TagService
+@inject NavigationManager NavigationManager
+
+<div class="page-container">
+    <header class="page-header-modern">
+        <div class="header-content">
+            <h1>Entries</h1>
+            <p class="header-subtitle">@totalCount total entries</p>
+        </div>
+        <a href="/new" class="btn-primary-modern">
+            <span class="btn-icon">+</span>
+            New Entry
+        </a>
+    </header>
+
+    <!-- Search & Filter Bar -->
+    <div class="search-filter-bar">
+        <div class="search-input-wrapper">
+            <span class="search-icon">⌕</span>
+            <input type="text" class="search-input" placeholder="Search entries..." 
+                   @bind="searchTerm" @bind:event="oninput" @onkeyup="HandleSearchKeyUp" />
+            @if (!string.IsNullOrEmpty(searchTerm))
+            {
+                <button class="search-clear" @onclick="ClearSearch">×</button>
+            }
+        </div>
+        
+        <button class="filter-toggle @(showFilters ? "active" : "")" @onclick="() => showFilters = !showFilters">
+            Filters @(HasActiveFilters() ? $"({GetActiveFilterCount()})" : "")
+        </button>
+    </div>
+
+    @if (showFilters)
+    {
+        <div class="filters-panel">
+            <div class="filter-item">
+                <label>Mood</label>
+                <select class="select-modern" @bind="selectedMoodId" @bind:after="ApplyFilters">
+                    <option value="">All Moods</option>
+                    @foreach (var mood in moods)
+                    {
+                        <option value="@mood.Id">@mood.Emoji @mood.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="filter-item">
+                <label>Tag</label>
+                <select class="select-modern" @bind="selectedTagId" @bind:after="ApplyFilters">
+                    <option value="">All Tags</option>
+                    @foreach (var tag in tags)
+                    {
+                        <option value="@tag.Id">#@tag.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="filter-item">
+                <label>From</label>
+                <input type="date" class="input-modern" @bind="startDate" @bind:after="ApplyFilters" />
+            </div>
+            <div class="filter-item">
+                <label>To</label>
+                <input type="date" class="input-modern" @bind="endDate" @bind:after="ApplyFilters" />
+            </div>
+            <button class="btn-text" @onclick="ClearFilters">Clear All</button>
+        </div>
+    }
+
+    @if (isLoading)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+        </div>
+    }
+    else if (!entries.Any())
+    {
+        <div class="empty-card centered">
+            <div class="empty-content">
+                <span class="empty-icon">📝</span>
+                <h3>No entries found</h3>
+                <p>@(string.IsNullOrEmpty(searchTerm) ? "Start your journaling journey" : "Try adjusting your search")</p>
+                @if (string.IsNullOrEmpty(searchTerm))
+                {
+                    <a href="/new" class="btn-primary-modern">Create First Entry</a>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="entries-list-modern">
+            @foreach (var entry in entries)
+            {
+                <article class="entry-row" @onclick="() => ViewEntry(entry.Id)">
+                    <div class="entry-row-mood">@entry.PrimaryMood?.Emoji</div>
+                    <div class="entry-row-content">
+                        <div class="entry-row-header">
+                            <h3>@entry.Title</h3>
+                            <time>@entry.EntryDate.ToString("MMM d, yyyy")</time>
+                        </div>
+                        <p>@GetPreview(entry.Content)</p>
+                        <div class="entry-row-tags">
+                            @foreach (var tag in entry.Tags.Take(3))
+                            {
+                                <span class="tag-pill-small">#@tag.Tag?.Name</span>
+                            }
+                            @if (entry.Tags.Count > 3)
+                            {
+                                <span class="tag-pill-small">+@(entry.Tags.Count - 3)</span>
+                            }
+                        </div>
+                    </div>
+                    <span class="entry-row-arrow">→</span>
+                </article>
+            }
+        </div>
+
+        @if (totalPages > 1)
+        {
+            <div class="pagination-modern">
+                <button class="page-btn-modern" disabled="@(currentPage == 1)" @onclick="() => GoToPage(currentPage - 1)">
+                    ← Previous
+                </button>
+                <span class="page-info">Page @currentPage of @totalPages</span>
+                <button class="page-btn-modern" disabled="@(currentPage == totalPages)" @onclick="() => GoToPage(currentPage + 1)">
+                    Next →
+                </button>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private bool isLoading = true;
+    private bool showFilters = false;
+    private List<JournalEntry> entries = new();
+    private List<Mood> moods = new();
+    private List<Tag> tags = new();
+    
+    private string searchTerm = "";
+    private int? selectedMoodId;
+    private int? selectedTagId;
+    private DateTime? startDate;
+    private DateTime? endDate;
+    
+    private int currentPage = 1;
+    private int pageSize = 10;
+    private int totalCount = 0;
+    private int totalPages => (int)Math.Ceiling((double)totalCount / pageSize);
+
+    protected override async Task OnInitializedAsync()
+    {
+        moods = await MoodService.GetAllMoodsAsync();
+        tags = await TagService.GetAllTagsAsync();
+        await LoadEntries();
+    }
+
+    private async Task LoadEntries()
+    {
+        isLoading = true;
+        
+        DateOnly? start = startDate.HasValue ? DateOnly.FromDateTime(startDate.Value) : null;
+        DateOnly? end = endDate.HasValue ? DateOnly.FromDateTime(endDate.Value) : null;
+        
+        var result = await JournalService.GetPaginatedEntriesAsync(
+            currentPage, pageSize, searchTerm, selectedMoodId, selectedTagId, start, end);
+        
+        entries = result.Entries;
+        totalCount = result.TotalCount;
+        
+        isLoading = false;
+    }
+
+    private async Task Search()
+    {
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private async Task ClearSearch()
+    {
+        searchTerm = "";
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private async Task ClearFilters()
+    {
+        searchTerm = "";
+        selectedMoodId = null;
+        selectedTagId = null;
+        startDate = null;
+        endDate = null;
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private async Task ApplyFilters()
+    {
+        currentPage = 1;
+        await LoadEntries();
+    }
+
+    private async Task HandleSearchKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await Search();
+        }
+    }
+
+    private async Task GoToPage(int page)
+    {
+        if (page < 1 || page > totalPages) return;
+        currentPage = page;
+        await LoadEntries();
+    }
+
+    private bool HasActiveFilters() => selectedMoodId.HasValue || selectedTagId.HasValue || startDate.HasValue || endDate.HasValue;
+
+    private int GetActiveFilterCount()
+    {
+        int count = 0;
+        if (selectedMoodId.HasValue) count++;
+        if (selectedTagId.HasValue) count++;
+        if (startDate.HasValue) count++;
+        if (endDate.HasValue) count++;
+        return count;
+    }
+
+    private void ViewEntry(int id)
+    {
+        NavigationManager.NavigateTo($"/entry/{id}");
+    }
+
+    private string GetPreview(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        var stripped = System.Text.RegularExpressions.Regex.Replace(content, @"[#*_\[\]`]", "");
+        return stripped.Length > 150 ? stripped.Substring(0, 150) + "..." : stripped;
+    }
+}
