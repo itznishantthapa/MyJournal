@@ -99,7 +99,7 @@ public class AnalyticsService
     /// </summary>
     public async Task<Dictionary<string, int>> GetMoodDistributionAsync(int? days = null)
     {
-        var query = _context.JournalEntries.Include(e => e.PrimaryMood).AsQueryable();
+        var  = _context.JournalEntries.Include(e => e.PrimaryMood).AsQueryable();
 
         if (days.HasValue)
         {
